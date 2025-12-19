@@ -21,6 +21,35 @@
     audio {
       margin-top: 20px;
     }
+
+    .visualizers {
+      display: flex;
+      flex-direction: column;
+      gap: 30px;
+      margin: 20px auto;
+      max-width: 600px;
+    }
+
+    .visualizer-row {
+      background: #111;
+      padding: 15px;
+      border-radius: 12px;
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
+    }
+
+    .waveform-canvas {
+      width: 100%;
+      height: 100px;
+      background: #000;
+      border-radius: 8px;
+    }
+
+    label {
+      color: #aaa;
+      font-size: 0.9em;
+      margin-bottom: 8px;
+      display: block;
+    }
   </style>
 </head>
 
@@ -31,12 +60,34 @@
     <button @click="startRecording" :disabled="isRecording">Start Recording</button>
     <button @click="stopRecording" :disabled="!isRecording">Stop Recording</button>
 
-    <div v-if="isRecording"
-      style="margin: 20px auto; width: 300px; height: 20px; background: #eee; border-radius: 10px; overflow: hidden;">
-      <div style="height: 100%; background: #4CAF50; transition: width 0.1s ease;"
-        :style="{ width: (volume / 255 * 100) + '%' }"></div>
+    <div v-if="isRecording" class="visualizers">
+
+      <!-- 1. Volume Meter -->
+      <div class="visualizer-row">
+        <label>Peak Volume Meter (super sensitive)</label>
+        <div style="height: 30px; background: #333; border-radius: 15px; overflow: hidden; position: relative;">
+          <div style="height: 100%; width: 100%; background: linear-gradient(90deg, #00ff88, #00ccff); 
+                  transform: scaleX(0); transform-origin: left; transition: transform 0.05s ease;"
+            :style="{ transform: 'scaleX(' + (volume / 255) + ')' }"></div>
+        </div>
+      </div>
+
+      <!-- 2. Waveform -->
+      <div class="visualizer-row">
+        <label>Waveform (time domain)</label>
+        <canvas class="waveform-canvas" ref="waveformCanvas"></canvas>
+      </div>
+
+      <!-- 3. Frequency Spectrum -->
+      <div class="visualizer-row">
+        <label>Frequency Spectrum (bass ← → treble)</label>
+        <div class="frequency-bars">
+          <div v-for="height in barHeights" :key="height.index" class="bar" :style="{ height: height + '%' }"></div>
+        </div>
+      </div>
+
     </div>
-    <p v-if="isRecording" style="color: #666;">Volume level (speak to see it move)</p>
+    <p v-if="isRecording" style="color: #666;">Speak to compare all three visualizations live!</p>
 
     <p v-if="recordingStatus"> {{ recordingStatus }}</p>
 
@@ -60,7 +111,9 @@
         audioUrl: null,
         analyser: null,
         animationId: null,
-        volume: 0
+        volume: 0,
+        barHeights: [],       // For frequency spectrum
+        waveformPoints: []     // For waveform visualization
 
       }
     },
@@ -77,6 +130,13 @@
           this.analyser = audioContext.createAnalyser();
           this.analyser.fftSize = 4096;              // Even higher resolution
           this.analyser.smoothingTimeConstant = 0.1; // Very low = super snappy response
+
+          // Resize canvas to match display size
+          const canvas = this.$refs.waveformCanvas;
+          if (canvas) {
+            canvas.width = canvas.offsetWidth * devicePixelRatio;
+            canvas.height = canvas.offsetHeight * devicePixelRatio;
+          }
 
 
           const source = audioContext.createMediaStreamSource(stream);
@@ -114,24 +174,74 @@
       visualize() {
         if (!this.isRecording || !this.analyser) {
           this.volume = 0;
+          this.barHeights = [];
           return;
         }
 
-        const bufferLength = this.analyser.frequencyBinCount;
-        const dataArray = new Uint8Array(bufferLength);
-        this.analyser.getByteTimeDomainData(dataArray);
+        const bufferLength = this.analyser.fftSize;
 
-        let max = 0;
+        const timeArray = new Uint8Array(bufferLength);
+        const freqArray = new Uint8Array(this.analyser.frequencyBinCount);
 
+        // Get both frequency and time domain data
+
+        // === 1. Peak Volume (super sensitive) ===
+        this.analyser.getByteTimeDomainData(timeArray);
+        let maxAmp = 0;
         for (let i = 0; i < bufferLength; i++) {
-          const value = Math.abs(dataArray[i] - 128);
-          if (value > max) max = value;
+          const deviation = Math.abs(timeArray[i] - 128);
+          if (deviation > maxAmp) maxAmp = deviation;
         }
+        let scaledVolume = (maxAmp / 128) * 600 + 20;  // Very sensitive + small base
+        this.volume = Math.min(255, scaledVolume);
 
-        let scaled = (max / 128) * 500;  // 500% boost — very sensitive!
-        scaled += 15;
+        this.analyser.getByteFrequencyData(freqArray);
+        // === 2. Frequency Spectrum ===
+        const barCount = 24;
+        const binsPerBar = Math.floor(freqArray.length / barCount);
+        const newBarHeights = [];
 
-        this.volume = Math.min(255, scaled);
+        for (let i = 0; i < barCount; i++) {
+          let sum = 0;
+          for (let j = i * binsPerBar; j < (i + 1) * binsPerBar; j++) {
+            sum += freqArray[j];
+          }
+          let avg = (sum / binsPerBar / 255) * 100;
+          avg = Math.pow(avg / 100, 0.8) * 100;  // Perceptual boost
+          newBarHeights.push(Math.round(avg));
+        }
+        this.barHeights = newBarHeights;
+
+        // === 3. Waveform (draw on canvas) ===
+        const canvas = this.$refs.waveformCanvas;
+        if (canvas) {
+          const ctx = canvas.getContext('2d');
+          const width = canvas.width;
+          const height = canvas.height;
+
+          ctx.fillStyle = '#000';
+          ctx.fillRect(0, 0, width, height);
+
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#00ff88';
+          ctx.beginPath();
+
+          const sliceWidth = width / bufferLength;
+          let x = 0;
+
+          for (let i = 0; i < bufferLength; i++) {
+            const v = timeArray[i] / 128.0;
+            const y = v * height / 2;
+
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+
+            x += sliceWidth;
+          }
+
+          ctx.lineTo(width, height / 2);
+          ctx.stroke();
+        }
 
 
 
