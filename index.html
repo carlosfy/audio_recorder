@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Voice Recorder App</title>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <style>
+    body { font-family: sans-serif; text-align: center; padding: 20px; }
+    button { padding: 10px 20px; margin: 10px; }
+    audio { margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <h1>Voice Recorder</h1>
+    <button @click="startRecording" :disabled="isRecording">Start Recording</button>
+    <button @click="stopRecording" :disabled="!isRecording">Stop Recording</button>
+    <p v-if="recordingStatus">{{ recordingStatus }}</p>
+    <audio v-if="audioUrl" :src="audioUrl" controls></audio>
+    <a v-if="audioUrl" :href="audioUrl" download="recording.webm">Download Recording</a>
+  </div>
+
+  <script>
+    const { createApp } = Vue;
+
+    createApp({
+      data() {
+        return {
+          isRecording: false,
+          recordingStatus: '',
+          audioChunks: [],
+          mediaRecorder: null,
+          audioUrl: null
+        };
+      },
+      methods: {
+        async startRecording() {
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            this.mediaRecorder = new MediaRecorder(stream);
+            this.mediaRecorder.ondataavailable = (event) => {
+              this.audioChunks.push(event.data);
+            };
+            this.mediaRecorder.onstop = () => {
+              const audioBlob = new Blob(this.audioChunks, { type: 'audio/webm' });
+              this.audioUrl = URL.createObjectURL(audioBlob);
+              this.audioChunks = [];
+            };
+            this.mediaRecorder.start();
+            this.isRecording = true;
+            this.recordingStatus = 'Recording...';
+          } catch (error) {
+            console.error('Error accessing microphone:', error);
+            this.recordingStatus = 'Error: Allow microphone access.';
+          }
+        },
+        stopRecording() {
+          if (this.mediaRecorder) {
+            this.mediaRecorder.stop();
+            this.isRecording = false;
+            this.recordingStatus = 'Recording stopped.';
+          }
+        }
+      }
+    }).mount('#app');
+  </script>
+</body>
+</html>
