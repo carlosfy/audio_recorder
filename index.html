@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Voice Recorder App</title>
+  <title>Push-to-Talk Voice Recorder</title>
   <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
   <style>
     body {
@@ -23,6 +23,17 @@
 
     audio {
       margin-top: 20px;
+    }
+
+    .instructions {
+      font-size: 1.2em;
+      margin: 30px;
+      color: #0f0;
+    }
+
+    .holding {
+      color: #ff0066;
+      font-weight: bold;
     }
 
     .visualizers {
@@ -75,16 +86,16 @@
 
 <body>
   <div id="app">
-    <h1>Voice Recorder</h1>
+    <h1>Push-to-Talk Voice Recorder</h1>
 
-    <button @click="startRecording" :disabled="isRecording">Start Recording</button>
-    <button @click="stopRecording" :disabled="!isRecording">Stop Recording</button>
+    <p class="instructions" :class="{ holding: isRecording }">
+      {{ isRecording ? '🔴 HOLDING SPACE – RECORDING...' : 'Hold down the SPACEBAR to record' }}
+    </p>
 
     <div v-if="isRecording" class="visualizers">
-
-      <!-- 1. Peak Volume Meter -->
+      <!-- Peak Volume Meter -->
       <div class="visualizer-row">
-        <label>Peak Volume Meter (super sensitive)</label>
+        <label>Peak Volume Meter</label>
         <div style="height: 30px; background: #333; border-radius: 15px; overflow: hidden;">
           <div style="height: 100%; background: linear-gradient(90deg, #00ff88, #00ccff);
                       transform-origin: left; transition: transform 0.05s ease;"
@@ -92,26 +103,25 @@
         </div>
       </div>
 
-      <!-- 2. Waveform -->
+      <!-- Waveform -->
       <div class="visualizer-row">
-        <label>Waveform (time domain)</label>
+        <label>Waveform</label>
         <canvas class="waveform-canvas" ref="waveformCanvas"></canvas>
       </div>
 
-      <!-- 3. Frequency Spectrum -->
+      <!-- Frequency Spectrum -->
       <div class="visualizer-row">
         <label>Frequency Spectrum (bass ← → treble)</label>
         <div class="frequency-bars">
           <div v-for="n in 24" :key="n" class="bar" :style="{ height: (barHeights[n-1] || 0) + '%' }"></div>
         </div>
       </div>
-
     </div>
 
     <p v-if="recordingStatus">{{ recordingStatus }}</p>
 
     <audio v-if="audioUrl" :src="audioUrl" controls></audio>
-    <a v-if="audioUrl" :href="audioUrl" download="recording.webm">Download Recording</a>
+    <a v-if="audioUrl" :href="audioUrl" download="recording.webm">Download Last Recording</a>
   </div>
 
   <script>
@@ -125,6 +135,7 @@
           audioChunks: [],
           mediaRecorder: null,
           audioUrl: null,
+          audioContext: null,
           analyser: null,
           animationId: null,
           volume: 0,
@@ -132,19 +143,21 @@
         };
       },
       methods: {
-        async startRecording() {
+        async startPushToTalk() {
+          if (this.isRecording) return; // Already recording
+
           try {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 
-            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
-            this.analyser = audioContext.createAnalyser();
+            this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            this.analyser = this.audioContext.createAnalyser();
             this.analyser.fftSize = 4096;
-            this.analyser.smoothingTimeConstant = 0.75;  // Good balance
+            this.analyser.smoothingTimeConstant = 0.75;
 
-            const source = audioContext.createMediaStreamSource(stream);
+            const source = this.audioContext.createMediaStreamSource(stream);
             source.connect(this.analyser);
 
-            // Resize canvas properly
+            // Canvas resize
             this.$nextTick(() => {
               const canvas = this.$refs.waveformCanvas;
               if (canvas) {
@@ -165,36 +178,54 @@
             this.mediaRecorder.onstop = () => {
               const audioBlob = new Blob(this.audioChunks, { type: 'audio/webm' });
               this.audioUrl = URL.createObjectURL(audioBlob);
+              this.recordingStatus = 'Recording finished – ready to play/download!';
             };
 
             this.mediaRecorder.start();
             this.isRecording = true;
             this.recordingStatus = 'Recording...';
-
             this.visualize();
 
           } catch (error) {
-            console.error('Microphone error:', error);
-            this.recordingStatus = 'Error: Microphone access denied.';
+            console.error('Mic error:', error);
+            this.recordingStatus = 'Error: Could not access microphone.';
+          }
+        },
+
+        stopPushToTalk() {
+          if (!this.isRecording || !this.mediaRecorder) return;
+
+          this.mediaRecorder.stop();
+          this.isRecording = false;
+
+          if (this.animationId) {
+            cancelAnimationFrame(this.animationId);
+            this.animationId = null;
+          }
+
+          this.volume = 0;
+          this.barHeights = [];
+
+          // Clean up stream and context
+          if (this.mediaRecorder.stream) {
+            this.mediaRecorder.stream.getTracks().forEach(track => track.stop());
+          }
+          if (this.audioContext) {
+            this.audioContext.close();
           }
         },
 
         visualize() {
-          if (!this.isRecording || !this.analyser) {
-            this.volume = 0;
-            this.barHeights = [];
-            return;
-          }
+          if (!this.isRecording || !this.analyser) return;
 
           const bufferLength = this.analyser.fftSize;
           const freqArray = new Uint8Array(this.analyser.frequencyBinCount);
           const timeArray = new Uint8Array(bufferLength);
 
-          // CRITICAL: Call frequency first, then time domain
           this.analyser.getByteFrequencyData(freqArray);
           this.analyser.getByteTimeDomainData(timeArray);
 
-          // 1. Peak Volume Meter
+          // Peak Volume
           let maxAmp = 0;
           for (let i = 0; i < bufferLength; i++) {
             const deviation = Math.abs(timeArray[i] - 128);
@@ -203,25 +234,22 @@
           let scaledVolume = (maxAmp / 128) * 600 + 20;
           this.volume = Math.min(255, scaledVolume);
 
-          // 2. Frequency Spectrum
+          // Frequency Bars
           const barCount = 24;
           const binsPerBar = Math.floor(freqArray.length / barCount);
           const newBarHeights = [];
-
           for (let i = 0; i < barCount; i++) {
             let sum = 0;
             const start = i * binsPerBar;
             const end = Math.min(start + binsPerBar, freqArray.length);
-            for (let j = start; j < end; j++) {
-              sum += freqArray[j];
-            }
+            for (let j = start; j < end; j++) sum += freqArray[j];
             let avg = (sum / (end - start) / 255) * 100;
             avg = Math.pow(avg / 100, 0.8) * 100;
             newBarHeights.push(Math.round(avg));
           }
           this.barHeights = newBarHeights;
 
-          // 3. Waveform on Canvas
+          // Waveform
           const canvas = this.$refs.waveformCanvas;
           if (canvas) {
             const ctx = canvas.getContext('2d');
@@ -237,37 +265,40 @@
 
             const sliceWidth = width / bufferLength;
             let x = 0;
-
             for (let i = 0; i < bufferLength; i++) {
               const v = timeArray[i] / 128.0;
               const y = v * height / 2;
-
               i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
               x += sliceWidth;
             }
-
             ctx.lineTo(width, height / 2);
             ctx.stroke();
           }
 
           this.animationId = requestAnimationFrame(this.visualize);
-        },
-
-        stopRecording() {
-          if (this.mediaRecorder && this.isRecording) {
-            this.mediaRecorder.stop();
-            this.isRecording = false;
-            this.recordingStatus = 'Processing...';
-
-            if (this.animationId) {
-              cancelAnimationFrame(this.animationId);
-              this.animationId = null;
-            }
-
-            this.volume = 0;
-            this.barHeights = [];
-          }
         }
+      },
+      mounted() {
+        // Spacebar down = start recording
+        window.addEventListener('keydown', (e) => {
+          if (e.code === 'Space' && !this.isRecording) {
+            e.preventDefault(); // Prevent page scroll
+            this.startPushToTalk();
+          }
+        });
+
+        // Spacebar up = stop recording
+        window.addEventListener('keyup', (e) => {
+          if (e.code === 'Space' && this.isRecording) {
+            e.preventDefault();
+            this.stopPushToTalk();
+          }
+        });
+
+        // Also stop if window loses focus while holding
+        window.addEventListener('blur', () => {
+          if (this.isRecording) this.stopPushToTalk();
+        });
       }
     }).mount('#app');
   </script>
