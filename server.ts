@@ -9,6 +9,9 @@ const handler = async (req: Request): Promise<Response> => {
   return new Response("Not Found", { status: 404 });
 };
 
-Deno.serve({ port: 8000 }, handler);
+const cert = await Deno.readTextFile("./localhost.pem"); // or whatever mkcert named your cert file
+const key = await Deno.readTextFile("./localhost-key.pem");
+
+Deno.serve({ port: 8000, cert, key }, handler);
 
 console.log("Serving at http://localhost:8000");
