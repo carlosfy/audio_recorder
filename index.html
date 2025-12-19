@@ -75,8 +75,8 @@
 
 
           this.analyser = audioContext.createAnalyser();
-          this.analyser.fftSize = 512; // Good balance: responsive but smooth. 
-          this.analyser.smoothingTimeConstant = 0.8; // Smooth the meter
+          this.analyser.fftSize = 4096;              // Even higher resolution
+          this.analyser.smoothingTimeConstant = 0.1; // Very low = super snappy response
 
 
           const source = audioContext.createMediaStreamSource(stream);
@@ -128,7 +128,10 @@
           if (value > max) max = value;
         }
 
-        this.volume = Math.min(255, (max / 128) * 300);
+        let scaled = (max / 128) * 500;  // 500% boost — very sensitive!
+        scaled += 15;
+
+        this.volume = Math.min(255, scaled);
 
 
 
