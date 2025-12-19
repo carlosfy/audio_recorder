@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Voice Recorder App</title>
-  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
   <style>
     body {
       font-family: sans-serif;
@@ -27,11 +27,22 @@
 <body>
   <div id="app">
     <h1>Voice Recorder</h1>
+
     <button @click="startRecording" :disabled="isRecording">Start Recording</button>
     <button @click="stopRecording" :disabled="!isRecording">Stop Recording</button>
+
+    <div v-if="isRecording"
+      style="margin: 20px auto; width: 300px; height: 20px; background: #eee; border-radius: 10px; overflow: hidden;">
+      <div style="height: 100%; background: #4CAF50; transition: width 0.1s ease;"
+        :style="{ width: (volume / 255 * 100) + '%' }"></div>
+    </div>
+    <p v-if="isRecording" style="color: #666;">Volume level (speak to see it move)</p>
+
     <p v-if="recordingStatus"> {{ recordingStatus }}</p>
+
     <audio v-if="audioUrl" :src="audioUrl" controls></audio>
-    <a v-if="audioUrl" href="audioUrl" download="recoding.webm">Download Recording</a>
+    <a v-if="audioUrl" :href="audioUrl" download="recording.webm">Download Recording</a>
+
   </div>
 </body>
 
@@ -46,33 +57,94 @@
         recordingStatus: '',
         audioChunks: [],
         mediaRecorder: null,
-        audioUrl: null
+        audioUrl: null,
+        analyser: null,
+        animationId: null,
+        volume: 0
 
       }
     },
     methods: {
       async startRecording() {
         try {
-          const stream = navigator.mediaDevices.getUserMedia({ audio: true });
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          console.log('Stream object:', stream);  // Should log a MediaStream object
+          console.log('Has getAudioTracks?', typeof stream.getAudioTracks === 'function');
+
+          const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+
+
+          this.analyser = audioContext.createAnalyser();
+          this.analyser.fftSize = 512; // Good balance: responsive but smooth. 
+          this.analyser.smoothingTimeConstant = 0.8; // Smooth the meter
+
+
+          const source = audioContext.createMediaStreamSource(stream);
+          source.connect(this.analyser);
+
+
           this.mediaRecorder = new MediaRecorder(stream);
+          this.audioChunks = []
+
           this.mediaRecorder.ondataavailable = (event) => {
+            if (event.data.size > 0) {
+              this.audioChunks.push(event.data);
+            }
             this.audioChunks.push(event.data);
           };
+
           this.mediaRecorder.onstop = () => {
-            const audioBlob = new Blob(this.audioChunks, { type: 'audio/webm ' });
-            this.audioUrl = URL.createObjectURL(audioBlobl);
+            const audioBlob = new Blob(this.audioChunks, { type: 'audio/webm' });
+            this.audioUrl = URL.createObjectURL(audioBlob);
             this.audioChunks = [];
+            this.volume = 0;
           };
+
           this.mediaRecorder.start();
           this.isRecording = true;
           this.recordingStatus = 'Recording...';
+
+          this.visualize();
 
         } catch (error) {
           console.error('Error accessing microphone', error);
           this.recordingStatus = 'Error: Allow microphone access. ';
         }
       },
+      visualize() {
+        if (!this.isRecording || !this.analyser) {
+          this.volume = 0;
+          return;
+        }
+
+        const bufferLength = this.analyser.frequencyBinCount;
+        const dataArray = new Uint8Array(bufferLength);
+        this.analyser.getByteFrequencyData(dataArray);
+
+        // Simple average volume (0-255)
+        let sum = 0;
+        for (let i = 0; i < bufferLength; i++) {
+          sum += dataArray[i];
+        }
+        this.volume = sum / bufferLength; // 0-255
+
+        this.animationId = requestAnimationFrame(this.visualize);
+      },
       stopRecording() {
+        if (this.mediaRecorder) {
+          this.mediaRecorder.stop();
+          this.isRecording = false;
+          this.recordingStatus = 'Recording stopped.';
+
+          if (this.animationId) {
+            cancelAnimationFrame(this.animationId);
+            this.animationId = null;
+          }
+
+          this.volume = 0;
+
+
+        }
         this.mediaRecorder.stop();
         this.isRecording = false;
         this.recordingStatus = 'Recording stopped.';
