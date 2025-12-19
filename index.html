@@ -119,14 +119,18 @@
 
         const bufferLength = this.analyser.frequencyBinCount;
         const dataArray = new Uint8Array(bufferLength);
-        this.analyser.getByteFrequencyData(dataArray);
+        this.analyser.getByteTimeDomainData(dataArray);
 
-        // Simple average volume (0-255)
-        let sum = 0;
+        let max = 0;
+
         for (let i = 0; i < bufferLength; i++) {
-          sum += dataArray[i];
+          const value = Math.abs(dataArray[i] - 128);
+          if (value > max) max = value;
         }
-        this.volume = sum / bufferLength; // 0-255
+
+        this.volume = Math.min(255, (max / 128) * 300);
+
+
 
         this.animationId = requestAnimationFrame(this.visualize);
       },
