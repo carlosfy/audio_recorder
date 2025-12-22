@@ -36,26 +36,16 @@
       font-weight: bold;
     }
 
-    .visualizers {
-      display: flex;
-      flex-direction: column;
-      gap: 30px;
-      margin: 20px auto;
+    .visualizer-container {
+      margin: 40px auto;
       max-width: 600px;
     }
 
     .visualizer-row {
       background: #111;
-      padding: 15px;
+      padding: 20px;
       border-radius: 12px;
       box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
-    }
-
-    .waveform-canvas {
-      width: 100%;
-      height: 100px;
-      background: #000;
-      border-radius: 8px;
     }
 
     label {
@@ -65,21 +55,20 @@
       display: block;
     }
 
-    .frequency-bars {
-      display: flex;
-      justify-content: center;
-      align-items: flex-end;
-      height: 120px;
-      gap: 4px;
+    .waveform-canvas {
+      width: 100%;
+      height: 180px;
+      /* Increased a bit for better visibility */
+      background: #ff8800;
+      /* Solid orange when not recording */
+      border-radius: 50px;
+      transition: background 0.6s ease;
+      /* Smooth background fade */
     }
 
-    .bar {
-      flex: 1;
-      max-width: 12px;
-      background: linear-gradient(to top, #ff0066, #00ccff);
-      border-radius: 4px;
-      box-shadow: 0 0 10px rgba(0, 255, 200, 0.6);
-      transition: height 0.05s ease;
+    /* When recording: black background with green waveform */
+    .recording .waveform-canvas {
+      background: #000;
     }
   </style>
 </head>
@@ -92,29 +81,11 @@
       {{ isRecording ? '🔴 HOLDING SPACE – RECORDING...' : 'Hold down the SPACEBAR to record' }}
     </p>
 
-    <div v-if="isRecording" class="visualizers">
-      <!-- Peak Volume Meter -->
+    <!-- Always visible waveform visualizer -->
+    <div class="visualizer-container" :class="{ recording: isRecording }">
       <div class="visualizer-row">
-        <label>Peak Volume Meter</label>
-        <div style="height: 30px; background: #333; border-radius: 15px; overflow: hidden;">
-          <div style="height: 100%; background: linear-gradient(90deg, #00ff88, #00ccff);
-                      transform-origin: left; transition: transform 0.05s ease;"
-            :style="{ transform: 'scaleX(' + (volume / 255) + ')' }"></div>
-        </div>
-      </div>
-
-      <!-- Waveform -->
-      <div class="visualizer-row">
-        <label>Waveform</label>
+        <label>Live Waveform</label>
         <canvas class="waveform-canvas" ref="waveformCanvas"></canvas>
-      </div>
-
-      <!-- Frequency Spectrum -->
-      <div class="visualizer-row">
-        <label>Frequency Spectrum (bass ← → treble)</label>
-        <div class="frequency-bars">
-          <div v-for="n in 24" :key="n" class="bar" :style="{ height: (barHeights[n-1] || 0) + '%' }"></div>
-        </div>
       </div>
     </div>
 
@@ -138,13 +109,12 @@
           audioContext: null,
           analyser: null,
           animationId: null,
-          volume: 0,
-          barHeights: []
+          timeArray: new Uint8Array(4096) // Pre-allocate for performance
         };
       },
       methods: {
         async startPushToTalk() {
-          if (this.isRecording) return; // Already recording
+          if (this.isRecording) return;
 
           try {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -157,13 +127,9 @@
             const source = this.audioContext.createMediaStreamSource(stream);
             source.connect(this.analyser);
 
-            // Canvas resize
+            // Resize canvas for high-DPI screens
             this.$nextTick(() => {
-              const canvas = this.$refs.waveformCanvas;
-              if (canvas) {
-                canvas.width = canvas.offsetWidth * devicePixelRatio;
-                canvas.height = canvas.offsetHeight * devicePixelRatio;
-              }
+              this.resizeCanvas();
             });
 
             this.mediaRecorder = new MediaRecorder(stream);
@@ -203,91 +169,106 @@
             this.animationId = null;
           }
 
-          this.volume = 0;
-          this.barHeights = [];
+          // Clear the waveform immediately (will show orange background)
+          this.clearWaveform();
 
-          // Clean up stream and context
+          // Clean up
           if (this.mediaRecorder.stream) {
             this.mediaRecorder.stream.getTracks().forEach(track => track.stop());
           }
           if (this.audioContext) {
             this.audioContext.close();
+            this.audioContext = null;
+            this.analyser = null;
           }
         },
 
-        visualize() {
-          if (!this.isRecording || !this.analyser) return;
-
-          const bufferLength = this.analyser.fftSize;
-          const freqArray = new Uint8Array(this.analyser.frequencyBinCount);
-          const timeArray = new Uint8Array(bufferLength);
-
-          this.analyser.getByteFrequencyData(freqArray);
-          this.analyser.getByteTimeDomainData(timeArray);
-
-          // Peak Volume
-          let maxAmp = 0;
-          for (let i = 0; i < bufferLength; i++) {
-            const deviation = Math.abs(timeArray[i] - 128);
-            if (deviation > maxAmp) maxAmp = deviation;
-          }
-          let scaledVolume = (maxAmp / 128) * 600 + 20;
-          this.volume = Math.min(255, scaledVolume);
-
-          // Frequency Bars
-          const barCount = 24;
-          const binsPerBar = Math.floor(freqArray.length / barCount);
-          const newBarHeights = [];
-          for (let i = 0; i < barCount; i++) {
-            let sum = 0;
-            const start = i * binsPerBar;
-            const end = Math.min(start + binsPerBar, freqArray.length);
-            for (let j = start; j < end; j++) sum += freqArray[j];
-            let avg = (sum / (end - start) / 255) * 100;
-            avg = Math.pow(avg / 100, 0.8) * 100;
-            newBarHeights.push(Math.round(avg));
-          }
-          this.barHeights = newBarHeights;
-
-          // Waveform
+        resizeCanvas() {
           const canvas = this.$refs.waveformCanvas;
           if (canvas) {
-            const ctx = canvas.getContext('2d');
-            const width = canvas.width;
-            const height = canvas.height;
-
-            ctx.fillStyle = '#000';
-            ctx.fillRect(0, 0, width, height);
-
-            ctx.lineWidth = 3;
-            ctx.strokeStyle = '#00ff88';
-            ctx.beginPath();
-
-            const sliceWidth = width / bufferLength;
-            let x = 0;
-            for (let i = 0; i < bufferLength; i++) {
-              const v = timeArray[i] / 128.0;
-              const y = v * height / 2;
-              i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-              x += sliceWidth;
-            }
-            ctx.lineTo(width, height / 2);
-            ctx.stroke();
+            const rect = canvas.getBoundingClientRect();
+            canvas.width = rect.width * devicePixelRatio;
+            canvas.height = rect.height * devicePixelRatio;
           }
+        },
+
+        clearWaveform() {
+          const canvas = this.$refs.waveformCanvas;
+          if (!canvas) return;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#000'; // Matches the recording background
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        },
+
+        visualize() {
+          if (!this.isRecording || !this.analyser) {
+            // Even when not recording, we keep the loop minimally to allow smooth restart
+            this.animationId = requestAnimationFrame(this.visualize);
+            return;
+          }
+
+          const bufferLength = this.analyser.fftSize;
+          this.analyser.getByteTimeDomainData(this.timeArray);
+
+          const canvas = this.$refs.waveformCanvas;
+          if (!canvas) return;
+
+          const ctx = canvas.getContext('2d');
+          const width = canvas.width;
+          const height = canvas.height;
+
+          // Clear with black (already set via CSS class)
+          ctx.fillStyle = '#000';
+          ctx.fillRect(0, 0, width, height);
+
+          // Draw waveform
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = '#00ff88';
+          ctx.beginPath();
+
+          const sliceWidth = width / bufferLength;
+          let x = 0;
+
+          for (let i = 0; i < bufferLength; i++) {
+            const v = this.timeArray[i] / 128.0;
+            const y = v * height / 2;
+
+            if (i === 0) {
+              ctx.moveTo(x, y);
+            } else {
+              ctx.lineTo(x, y);
+            }
+            x += sliceWidth;
+          }
+
+          ctx.lineTo(width, height / 2);
+          ctx.stroke();
 
           this.animationId = requestAnimationFrame(this.visualize);
         }
       },
       mounted() {
-        // Spacebar down = start recording
+        // Initial canvas setup
+        this.$nextTick(() => {
+          this.resizeCanvas();
+          this.clearWaveform(); // Start with clean orange
+        });
+
+        // Handle window resize
+        window.addEventListener('resize', () => {
+          if (this.isRecording) {
+            this.resizeCanvas();
+          }
+        });
+
+        // Spacebar controls
         window.addEventListener('keydown', (e) => {
           if (e.code === 'Space' && !this.isRecording) {
-            e.preventDefault(); // Prevent page scroll
+            e.preventDefault();
             this.startPushToTalk();
           }
         });
 
-        // Spacebar up = stop recording
         window.addEventListener('keyup', (e) => {
           if (e.code === 'Space' && this.isRecording) {
             e.preventDefault();
@@ -295,10 +276,17 @@
           }
         });
 
-        // Also stop if window loses focus while holding
         window.addEventListener('blur', () => {
           if (this.isRecording) this.stopPushToTalk();
         });
+
+        // Start animation loop (idle when not recording)
+        this.animationId = requestAnimationFrame(this.visualize);
+      },
+      beforeUnmount() {
+        if (this.animationId) {
+          cancelAnimationFrame(this.animationId);
+        }
       }
     }).mount('#app');
   </script>
