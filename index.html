@@ -61,7 +61,7 @@
       /* Increased a bit for better visibility */
       background: #ff8800;
       /* Solid orange when not recording */
-      border-radius: 50px;
+      border-radius: 8px;
       transition: background 0.6s ease;
       /* Smooth background fade */
     }
@@ -169,7 +169,7 @@
             this.animationId = null;
           }
 
-          // Clear the waveform immediately (will show orange background)
+          // Clear the waveform to show orange background
           this.clearWaveform();
 
           // Clean up
@@ -187,8 +187,8 @@
           const canvas = this.$refs.waveformCanvas;
           if (canvas) {
             const rect = canvas.getBoundingClientRect();
-            canvas.width = rect.width * devicePixelRatio;
-            canvas.height = rect.height * devicePixelRatio;
+            canvas.width = rect.width * window.devicePixelRatio;
+            canvas.height = rect.height * window.devicePixelRatio;
           }
         },
 
@@ -196,16 +196,11 @@
           const canvas = this.$refs.waveformCanvas;
           if (!canvas) return;
           const ctx = canvas.getContext('2d');
-          ctx.fillStyle = '#000'; // Matches the recording background
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
         },
 
         visualize() {
-          if (!this.isRecording || !this.analyser) {
-            // Even when not recording, we keep the loop minimally to allow smooth restart
-            this.animationId = requestAnimationFrame(this.visualize);
-            return;
-          }
+          if (!this.isRecording || !this.analyser) return;
 
           const bufferLength = this.analyser.fftSize;
           this.analyser.getByteTimeDomainData(this.timeArray);
@@ -217,9 +212,8 @@
           const width = canvas.width;
           const height = canvas.height;
 
-          // Clear with black (already set via CSS class)
-          ctx.fillStyle = '#000';
-          ctx.fillRect(0, 0, width, height);
+          // Clear previous frame to keep canvas transparent (CSS bg shows through)
+          ctx.clearRect(0, 0, width, height);
 
           // Draw waveform
           ctx.lineWidth = 4;
@@ -251,14 +245,12 @@
         // Initial canvas setup
         this.$nextTick(() => {
           this.resizeCanvas();
-          this.clearWaveform(); // Start with clean orange
+          this.clearWaveform(); // Ensure transparent initially
         });
 
         // Handle window resize
         window.addEventListener('resize', () => {
-          if (this.isRecording) {
-            this.resizeCanvas();
-          }
+          this.resizeCanvas();
         });
 
         // Spacebar controls
@@ -279,14 +271,6 @@
         window.addEventListener('blur', () => {
           if (this.isRecording) this.stopPushToTalk();
         });
-
-        // Start animation loop (idle when not recording)
-        this.animationId = requestAnimationFrame(this.visualize);
-      },
-      beforeUnmount() {
-        if (this.animationId) {
-          cancelAnimationFrame(this.animationId);
-        }
       }
     }).mount('#app');
   </script>
