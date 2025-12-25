@@ -184,22 +184,22 @@ function visualize() {
 resizeCanvas();
 clearWaveform();
 
-window.addEventListener("resize", resizeCanvas);
+globalThis.addEventListener("resize", resizeCanvas);
 
-window.addEventListener("keydown", (e: KeyboardEvent) => {
+globalThis.addEventListener("keydown", (e: KeyboardEvent) => {
   if (e.code === "Space" && !isRecording) {
     e.preventDefault();
     startPushToTalk();
   }
 });
 
-window.addEventListener("keyup", (e: KeyboardEvent) => {
+globalThis.addEventListener("keyup", (e: KeyboardEvent) => {
   if (e.code === "Space" && isRecording) {
     e.preventDefault();
     stopPushToTalk();
   }
 });
 
-window.addEventListener("blur", () => {
+globalThis.addEventListener("blur", () => {
   if (isRecording) stopPushToTalk();
 });
