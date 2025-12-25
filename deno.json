@@ -1,1 +1,9 @@
-{}
+{
+    "tasks": {
+        "build": "deno bundle app.ts -o app.js",
+        "dev": "deno run --allow-run --allow-read --allow-net dev.ts"
+    },
+    "compilerOptions": {
+        "lib": ["dom", "dom.iterable", "deno.ns"]
+    }
+}
