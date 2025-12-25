@@ -1,2 +1,4 @@
 *.pem
 *.key
+app.js
+.vscode
