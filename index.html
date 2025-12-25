@@ -5,7 +5,6 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Push-to-Talk Voice Recorder</title>
-  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
   <style>
     body {
       font-family: sans-serif;
@@ -58,15 +57,12 @@
     .waveform-canvas {
       width: 100%;
       height: 180px;
-      /* Increased a bit for better visibility */
       background: #ff8800;
-      /* Solid orange when not recording */
-      border-radius: 8px;
-      transition: background 0.6s ease;
-      /* Smooth background fade */
+      border-radius: 90px;
+      border: 3px solid #ff8800;
+      transition: background 0.2s ease-out;
     }
 
-    /* When recording: black background with green waveform */
     .recording .waveform-canvas {
       background: #000;
     }
@@ -74,205 +70,209 @@
 </head>
 
 <body>
-  <div id="app">
-    <h1>Push-to-Talk Voice Recorder</h1>
+  <h1>Push-to-Talk Voice Recorder</h1>
 
-    <p class="instructions" :class="{ holding: isRecording }">
-      {{ isRecording ? '🔴 HOLDING SPACE – RECORDING...' : 'Hold down the SPACEBAR to record' }}
-    </p>
+  <p id="instructions" class="instructions">Hold down the SPACEBAR to record</p>
 
-    <!-- Always visible waveform visualizer -->
-    <div class="visualizer-container" :class="{ recording: isRecording }">
-      <div class="visualizer-row">
-        <label>Live Waveform</label>
-        <canvas class="waveform-canvas" ref="waveformCanvas"></canvas>
-      </div>
+  <div id="visualizer-container" class="visualizer-container">
+    <div class="visualizer-row">
+      <label>Live Waveform</label>
+      <canvas id="waveform-canvas" class="waveform-canvas"></canvas>
     </div>
-
-    <p v-if="recordingStatus">{{ recordingStatus }}</p>
-
-    <audio v-if="audioUrl" :src="audioUrl" controls></audio>
-    <a v-if="audioUrl" :href="audioUrl" download="recording.webm">Download Last Recording</a>
   </div>
 
+  <p id="recording-status"></p>
+
+  <div id="audio-container"></div>
+  <a id="download-link" style="display: none;" download="recording.webm">Download Last Recording</a>
+
   <script>
-    const { createApp } = Vue;
+    let isRecording = false;
+    let recordingStatus = '';
+    let audioChunks = [];
+    let mediaRecorder = null;
+    let audioUrl = null;
+    let audioContext = null;
+    let analyser = null;
+    let animationId = null;
+    let timeArray = new Uint8Array(4096);
 
-    createApp({
-      data() {
-        return {
-          isRecording: false,
-          recordingStatus: '',
-          audioChunks: [],
-          mediaRecorder: null,
-          audioUrl: null,
-          audioContext: null,
-          analyser: null,
-          animationId: null,
-          timeArray: new Uint8Array(4096) // Pre-allocate for performance
-        };
-      },
-      methods: {
-        async startPushToTalk() {
-          if (this.isRecording) return;
+    const instructionsEl = document.getElementById('instructions');
+    const visualizerContainerEl = document.getElementById('visualizer-container');
+    const waveformCanvasEl = document.getElementById('waveform-canvas');
+    const recordingStatusEl = document.getElementById('recording-status');
+    const audioContainerEl = document.getElementById('audio-container');
+    const downloadLinkEl = document.getElementById('download-link');
 
-          try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-
-            this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
-            this.analyser = this.audioContext.createAnalyser();
-            this.analyser.fftSize = 4096;
-            this.analyser.smoothingTimeConstant = 0.75;
-
-            const source = this.audioContext.createMediaStreamSource(stream);
-            source.connect(this.analyser);
-
-            // Resize canvas for high-DPI screens
-            this.$nextTick(() => {
-              this.resizeCanvas();
-            });
-
-            this.mediaRecorder = new MediaRecorder(stream);
-            this.audioChunks = [];
-
-            this.mediaRecorder.ondataavailable = (event) => {
-              if (event.data.size > 0) {
-                this.audioChunks.push(event.data);
-              }
-            };
-
-            this.mediaRecorder.onstop = () => {
-              const audioBlob = new Blob(this.audioChunks, { type: 'audio/webm' });
-              this.audioUrl = URL.createObjectURL(audioBlob);
-              this.recordingStatus = 'Recording finished – ready to play/download!';
-            };
-
-            this.mediaRecorder.start();
-            this.isRecording = true;
-            this.recordingStatus = 'Recording...';
-            this.visualize();
-
-          } catch (error) {
-            console.error('Mic error:', error);
-            this.recordingStatus = 'Error: Could not access microphone.';
-          }
-        },
-
-        stopPushToTalk() {
-          if (!this.isRecording || !this.mediaRecorder) return;
-
-          this.mediaRecorder.stop();
-          this.isRecording = false;
-
-          if (this.animationId) {
-            cancelAnimationFrame(this.animationId);
-            this.animationId = null;
-          }
-
-          // Clear the waveform to show orange background
-          this.clearWaveform();
-
-          // Clean up
-          if (this.mediaRecorder.stream) {
-            this.mediaRecorder.stream.getTracks().forEach(track => track.stop());
-          }
-          if (this.audioContext) {
-            this.audioContext.close();
-            this.audioContext = null;
-            this.analyser = null;
-          }
-        },
-
-        resizeCanvas() {
-          const canvas = this.$refs.waveformCanvas;
-          if (canvas) {
-            const rect = canvas.getBoundingClientRect();
-            canvas.width = rect.width * window.devicePixelRatio;
-            canvas.height = rect.height * window.devicePixelRatio;
-          }
-        },
-
-        clearWaveform() {
-          const canvas = this.$refs.waveformCanvas;
-          if (!canvas) return;
-          const ctx = canvas.getContext('2d');
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-        },
-
-        visualize() {
-          if (!this.isRecording || !this.analyser) return;
-
-          const bufferLength = this.analyser.fftSize;
-          this.analyser.getByteTimeDomainData(this.timeArray);
-
-          const canvas = this.$refs.waveformCanvas;
-          if (!canvas) return;
-
-          const ctx = canvas.getContext('2d');
-          const width = canvas.width;
-          const height = canvas.height;
-
-          // Clear previous frame to keep canvas transparent (CSS bg shows through)
-          ctx.clearRect(0, 0, width, height);
-
-          // Draw waveform
-          ctx.lineWidth = 4;
-          ctx.strokeStyle = '#00ff88';
-          ctx.beginPath();
-
-          const sliceWidth = width / bufferLength;
-          let x = 0;
-
-          for (let i = 0; i < bufferLength; i++) {
-            const v = this.timeArray[i] / 128.0;
-            const y = v * height / 2;
-
-            if (i === 0) {
-              ctx.moveTo(x, y);
-            } else {
-              ctx.lineTo(x, y);
-            }
-            x += sliceWidth;
-          }
-
-          ctx.lineTo(width, height / 2);
-          ctx.stroke();
-
-          this.animationId = requestAnimationFrame(this.visualize);
-        }
-      },
-      mounted() {
-        // Initial canvas setup
-        this.$nextTick(() => {
-          this.resizeCanvas();
-          this.clearWaveform(); // Ensure transparent initially
-        });
-
-        // Handle window resize
-        window.addEventListener('resize', () => {
-          this.resizeCanvas();
-        });
-
-        // Spacebar controls
-        window.addEventListener('keydown', (e) => {
-          if (e.code === 'Space' && !this.isRecording) {
-            e.preventDefault();
-            this.startPushToTalk();
-          }
-        });
-
-        window.addEventListener('keyup', (e) => {
-          if (e.code === 'Space' && this.isRecording) {
-            e.preventDefault();
-            this.stopPushToTalk();
-          }
-        });
-
-        window.addEventListener('blur', () => {
-          if (this.isRecording) this.stopPushToTalk();
-        });
+    function resizeCanvas() {
+      if (waveformCanvasEl) {
+        const rect = waveformCanvasEl.getBoundingClientRect();
+        waveformCanvasEl.width = rect.width * window.devicePixelRatio;
+        waveformCanvasEl.height = rect.height * window.devicePixelRatio;
       }
-    }).mount('#app');
+    }
+
+    function clearWaveform() {
+      if (!waveformCanvasEl) return;
+      const ctx = waveformCanvasEl.getContext('2d');
+      ctx.clearRect(0, 0, waveformCanvasEl.width, waveformCanvasEl.height);
+    }
+
+    async function startPushToTalk() {
+      if (isRecording) return;
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        analyser = audioContext.createAnalyser();
+        analyser.fftSize = 4096;
+        analyser.smoothingTimeConstant = 0.75;
+
+        const source = audioContext.createMediaStreamSource(stream);
+        source.connect(analyser);
+
+        resizeCanvas();
+
+        mediaRecorder = new MediaRecorder(stream);
+        audioChunks = [];
+
+        mediaRecorder.ondataavailable = (event) => {
+          if (event.data.size > 0) {
+            // Low-level byte access: Read Blob as ArrayBuffer and log bytes (for inspection)
+            event.data.arrayBuffer().then(buffer => {
+              const byteView = new Uint8Array(buffer);
+              console.log('Audio chunk bytes:', byteView); // Inspect in console (e.g., first 10 bytes: byteView.slice(0,10))
+              // Optional: Display in UI (e.g., hex dump)
+              // const hex = Array.from(byteView).map(b => b.toString(16).padStart(2, '0')).join(' ');
+              // recordingStatusEl.innerText += `\nChunk hex: ${hex.slice(0, 50)}...`; // Truncated for brevity
+            });
+            audioChunks.push(event.data);
+          }
+        };
+
+        mediaRecorder.onstop = () => {
+          const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+          audioUrl = URL.createObjectURL(audioBlob);
+
+          // Create/update audio element
+          let audioEl = audioContainerEl.querySelector('audio');
+          if (!audioEl) {
+            audioEl = document.createElement('audio');
+            audioEl.controls = true;
+            audioContainerEl.appendChild(audioEl);
+          }
+          audioEl.src = audioUrl;
+
+          downloadLinkEl.href = audioUrl;
+          downloadLinkEl.style.display = 'block';
+
+          recordingStatusEl.innerText = 'Recording finished – ready to play/download!';
+        };
+
+        mediaRecorder.start();
+        isRecording = true;
+        recordingStatusEl.innerText = 'Recording...';
+        instructionsEl.innerText = '🔴 HOLDING SPACE – RECORDING...';
+        instructionsEl.classList.add('holding');
+        visualizerContainerEl.classList.add('recording');
+        visualize();
+
+      } catch (error) {
+        console.error('Mic error:', error);
+        recordingStatusEl.innerText = 'Error: Could not access microphone.';
+      }
+    }
+
+    function stopPushToTalk() {
+      if (!isRecording || !mediaRecorder) return;
+
+      mediaRecorder.stop();
+      isRecording = false;
+
+      if (animationId) {
+        cancelAnimationFrame(animationId);
+        animationId = null;
+      }
+
+      clearWaveform();
+
+      if (mediaRecorder.stream) {
+        mediaRecorder.stream.getTracks().forEach(track => track.stop());
+      }
+      if (audioContext) {
+        audioContext.close();
+        audioContext = null;
+        analyser = null;
+      }
+
+      instructionsEl.innerText = 'Hold down the SPACEBAR to record';
+      instructionsEl.classList.remove('holding');
+      visualizerContainerEl.classList.remove('recording');
+    }
+
+    function visualize() {
+      if (!isRecording || !analyser) return;
+
+      const bufferLength = analyser.fftSize;
+      analyser.getByteTimeDomainData(timeArray);
+
+      if (!waveformCanvasEl) return;
+
+      const ctx = waveformCanvasEl.getContext('2d');
+      const width = waveformCanvasEl.width;
+      const height = waveformCanvasEl.height;
+
+      ctx.clearRect(0, 0, width, height);
+
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#00ff88';
+      ctx.beginPath();
+
+      const sliceWidth = width / bufferLength;
+      let x = 0;
+
+      for (let i = 0; i < bufferLength; i++) {
+        const v = timeArray[i] / 128.0;
+        const y = v * height / 2;
+
+        if (i === 0) {
+          ctx.moveTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+        x += sliceWidth;
+      }
+
+      ctx.lineTo(width, height / 2);
+      ctx.stroke();
+
+      animationId = requestAnimationFrame(visualize);
+    }
+
+    // Initialization
+    resizeCanvas();
+    clearWaveform();
+
+    window.addEventListener('resize', resizeCanvas);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' && !isRecording) {
+        e.preventDefault();
+        startPushToTalk();
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space' && isRecording) {
+        e.preventDefault();
+        stopPushToTalk();
+      }
+    });
+
+    window.addEventListener('blur', () => {
+      if (isRecording) stopPushToTalk();
+    });
   </script>
 </body>
 
