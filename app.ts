@@ -17,11 +17,18 @@ const mediaStreamConstraints: MediaStreamConstraints = {
   audio: audioConstraints,
 };
 
+const mimeType = "audio/webm;codecs=opus";
+
+const mediaRecorderOptions: MediaRecorderOptions = {
+  mimeType,
+};
+
 const audio_chunk_duration_ms = 500;
 
 let audioStream: MediaStream | null = null;
 let source: MediaStreamAudioSourceNode | null = null;
 let audioTrack: MediaStreamTrack | null = null;
+let audioTrackSettings: MediaTrackSettings | null = null;
 
 const audioContext: AudioContext = new globalThis.AudioContext();
 
@@ -113,16 +120,17 @@ async function startPushToTalk() {
     audioTrack.enabled = true;
     resizeCanvas();
 
-    const settings: MediaTrackSettings = audioTrack.getSettings();
-    const { sampleRate, sampleSize, channelCount } = settings;
-    console.log("Actual sampleRate:", sampleRate);
-    console.log("Actual sampleSize:", sampleSize);
-    console.log("Actual channelCount:", channelCount);
-
     resizeCanvas();
 
-    mediaRecorder = new MediaRecorder(audioStream);
+    mediaRecorder = new MediaRecorder(audioStream, mediaRecorderOptions);
     audioChunks = [];
+
+    // Add this handler
+    mediaRecorder.onstart = () => {
+      if (mediaRecorder) {
+        console.log("Recorder MIME type (with codec):", mediaRecorder.mimeType); // Now populated, e.g., 'audio/webm;codecs=opus'
+      }
+    };
 
     mediaRecorder.ondataavailable = (event: BlobEvent) => {
       if (event.data.size > 0) {
@@ -208,8 +216,8 @@ async function init() {
     );
 
     audioTrack = audioStream.getAudioTracks()[0];
-    const settings = audioTrack.getSettings();
-    const { sampleRate, sampleSize, channelCount } = settings;
+    audioTrackSettings = audioTrack.getSettings();
+    const { sampleRate, sampleSize, channelCount } = audioTrackSettings;
     console.log("Actual sampleRate:", sampleRate);
     console.log("Actual sampleSize:", sampleSize);
     console.log("Actual channelCount:", channelCount);
