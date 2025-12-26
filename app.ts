@@ -17,6 +17,8 @@ const mediaStreamConstraints: MediaStreamConstraints = {
   audio: audioConstraints,
 };
 
+const audio_chunk_duration_ms = 500;
+
 let audioStream: MediaStream | null = null;
 let source: MediaStreamAudioSourceNode | null = null;
 let audioTrack: MediaStreamTrack | null = null;
@@ -62,100 +64,6 @@ function clearWaveform() {
   ctx.clearRect(0, 0, waveformCanvasEl.width, waveformCanvasEl.height);
 }
 
-async function startPushToTalk() {
-  if (isRecording || !audioStream || !audioTrack) return;
-
-  try {
-    await audioContext.resume();
-    audioTrack.enabled = true;
-    resizeCanvas();
-
-    const settings = audioTrack.getSettings();
-    const { sampleRate, sampleSize, channelCount } = settings;
-    console.log("Actual sampleRate:", sampleRate);
-    console.log("Actual sampleSize:", sampleSize);
-    console.log("Actual channelCount:", channelCount);
-
-    resizeCanvas();
-
-    mediaRecorder = new MediaRecorder(audioStream);
-    audioChunks = [];
-
-    mediaRecorder.ondataavailable = (event: BlobEvent) => {
-      if (event.data.size > 0) {
-        // Low-level byte access: Read Blob as ArrayBuffer and log bytes (for inspection)
-        event.data.arrayBuffer().then((buffer: ArrayBuffer) => {
-          const byteView: Uint8Array = new Uint8Array(buffer);
-          console.log("Audio chunk bytes:", byteView); // Inspect in console (e.g., first 10 bytes: byteView.slice(0,10))
-          // Optional: Display in UI (e.g., hex dump)
-          // const hex = Array.from(byteView).map(b => b.toString(16).padStart(2, '0')).join(' ');
-          // recordingStatusEl.innerText += `\nChunk hex: ${hex.slice(0, 50)}...`; // Truncated for brevity
-        });
-        audioChunks.push(event.data);
-      }
-    };
-
-    mediaRecorder.onstop = () => {
-      const audioBlob: Blob = new Blob(audioChunks, { type: "audio/webm" });
-      audioUrl = URL.createObjectURL(audioBlob);
-
-      // Create/update audio element
-      let audioEl: HTMLAudioElement | null =
-        audioContainerEl.querySelector("audio");
-      if (!audioEl) {
-        audioEl = document.createElement("audio");
-        audioEl.controls = true;
-        audioContainerEl.appendChild(audioEl);
-      }
-      audioEl.src = audioUrl;
-
-      downloadLinkEl.href = audioUrl;
-      downloadLinkEl.style.display = "block";
-
-      recordingStatusEl.innerText =
-        "Recording finished – ready to play/download!";
-    };
-
-    mediaRecorder.start();
-    isRecording = true;
-
-    recordingStatusEl.innerText = "Recording...";
-    instructionsEl.innerText = "🔴 HOLDING SPACE – RECORDING...";
-    instructionsEl.classList.add("holding");
-    visualizerContainerEl.classList.add("recording");
-    visualize();
-  } catch (error) {
-    console.error("Mic error:", error);
-    recordingStatusEl.innerText = "Error: Could not access microphone.";
-  }
-}
-
-function stopPushToTalk() {
-  if (!isRecording || !mediaRecorder) return;
-
-  mediaRecorder.stop();
-  isRecording = false;
-
-  if (animationId) {
-    cancelAnimationFrame(animationId);
-    animationId = null;
-  }
-
-  clearWaveform();
-
-  if (audioContext) {
-    audioContext.suspend();
-  }
-
-  if (audioTrack) {
-    audioTrack.enabled = false;
-  }
-
-  instructionsEl.innerText = "Hold down the SPACEBAR to record";
-  instructionsEl.classList.remove("holding");
-  visualizerContainerEl.classList.remove("recording");
-}
-
 function visualize() {
   if (!isRecording || !analyser) return;
 
@@ -195,6 +103,102 @@ function visualize() {
   ctx.stroke();
 
   animationId = requestAnimationFrame(visualize);
+}
+
+async function startPushToTalk() {
+  if (isRecording || !audioStream || !audioTrack) return;
+
+  try {
+    await audioContext.resume();
+    audioTrack.enabled = true;
+    resizeCanvas();
+
+    const settings: MediaTrackSettings = audioTrack.getSettings();
+    const { sampleRate, sampleSize, channelCount } = settings;
+    console.log("Actual sampleRate:", sampleRate);
+    console.log("Actual sampleSize:", sampleSize);
+    console.log("Actual channelCount:", channelCount);
+
+    resizeCanvas();
+
+    mediaRecorder = new MediaRecorder(audioStream);
+    audioChunks = [];
+
+    mediaRecorder.ondataavailable = (event: BlobEvent) => {
+      if (event.data.size > 0) {
+        // Low-level byte access: Read Blob as ArrayBuffer and log bytes (for inspection)
+        event.data.arrayBuffer().then((buffer: ArrayBuffer) => {
+          const byteView: Uint8Array = new Uint8Array(buffer);
+          console.log("Audio chunk bytes:", byteView); // Inspect in console (e.g., first 10 bytes: byteView.slice(0,10))
+          // Optional: Display in UI (e.g., hex dump)
+          // const hex = Array.from(byteView)
+          //   .map((b) => b.toString(16).padStart(2, "0"))
+          //   .join(" ");
+          // recordingStatusEl.innerText += `\nChunk hex: ${hex.slice(0, 50)}...`; // Truncated for brevity
+        });
+        audioChunks.push(event.data);
+      }
+    };
+
+    mediaRecorder.onstop = () => {
+      const audioBlob: Blob = new Blob(audioChunks, { type: "audio/webm" });
+      audioUrl = URL.createObjectURL(audioBlob);
+
+      // Create/update audio element
+      let audioEl: HTMLAudioElement | null =
+        audioContainerEl.querySelector("audio");
+      if (!audioEl) {
+        audioEl = document.createElement("audio");
+        audioEl.controls = true;
+        audioContainerEl.appendChild(audioEl);
+      }
+      audioEl.src = audioUrl;
+
+      downloadLinkEl.href = audioUrl;
+      downloadLinkEl.style.display = "block";
+
+      recordingStatusEl.innerText =
+        "Recording finished – ready to play/download!";
+    };
+
+    mediaRecorder.start(audio_chunk_duration_ms);
+    isRecording = true;
+
+    recordingStatusEl.innerText = "Recording...";
+    instructionsEl.innerText = "🔴 HOLDING SPACE – RECORDING...";
+    instructionsEl.classList.add("holding");
+    visualizerContainerEl.classList.add("recording");
+    visualize();
+  } catch (error) {
+    console.error("Mic error:", error);
+    recordingStatusEl.innerText = "Error: Could not access microphone.";
+  }
+}
+
+function stopPushToTalk() {
+  if (!isRecording || !mediaRecorder) return;
+
+  mediaRecorder.stop();
+  isRecording = false;
+
+  if (animationId) {
+    cancelAnimationFrame(animationId);
+    animationId = null;
+  }
+
+  clearWaveform();
+
+  if (audioContext) {
+    audioContext.suspend();
+  }
+
+  if (audioTrack) {
+    audioTrack.enabled = false;
+  }
+
+  instructionsEl.innerText = "Hold down the SPACEBAR to record";
+  instructionsEl.classList.remove("holding");
+  visualizerContainerEl.classList.remove("recording");
 }
 
 async function init() {
