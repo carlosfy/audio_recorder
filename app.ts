@@ -2,9 +2,31 @@ let isRecording: boolean = false;
 let audioChunks: Blob[] = [];
 let mediaRecorder: MediaRecorder | null = null;
 let audioUrl: string | null = null;
-let audioContext: AudioContext | null = null;
-let analyser: AnalyserNode | null = null;
 let animationId: number | null = null;
+
+const audioConstraints: MediaTrackConstraints = {
+  sampleRate: { ideal: 44100 },
+  sampleSize: { ideal: 16 },
+  channelCount: { ideal: 1 },
+  echoCancellation: false, // Disable to get closer to raw
+  noiseSuppression: false,
+  autoGainControl: false,
+};
+
+const mediaStreamConstraints: MediaStreamConstraints = {
+  audio: audioConstraints,
+};
+
+let audioStream: MediaStream | null = null;
+let source: MediaStreamAudioSourceNode | null = null;
+let audioTrack: MediaStreamTrack | null = null;
+
+const audioContext: AudioContext = new globalThis.AudioContext();
+
+const analyser: AnalyserNode = audioContext.createAnalyser();
+analyser.fftSize = 4096;
+analyser.smoothingTimeConstant = 0.75;
+
 const timeArray: Uint8Array<ArrayBuffer> = new Uint8Array(4096);
 
 const instructionsEl = document.getElementById(
@@ -41,25 +63,22 @@ function clearWaveform() {
 }
 
 async function startPushToTalk() {
-  if (isRecording) return;
+  if (isRecording || !audioStream || !audioTrack) return;
 
   try {
-    const stream: MediaStream = await navigator.mediaDevices.getUserMedia({
-      audio: true,
-    });
+    await audioContext.resume();
+    audioTrack.enabled = true;
+    resizeCanvas();
 
-    const audioContext = new globalThis.AudioContext();
-    analyser = audioContext.createAnalyser();
-    analyser.fftSize = 4096;
-    analyser.smoothingTimeConstant = 0.75;
-
-    const source: MediaStreamAudioSourceNode =
-      audioContext.createMediaStreamSource(stream);
-    source.connect(analyser);
+    const settings = audioTrack.getSettings();
+    const { sampleRate, sampleSize, channelCount } = settings;
+    console.log("Actual sampleRate:", sampleRate);
+    console.log("Actual sampleSize:", sampleSize);
+    console.log("Actual channelCount:", channelCount);
 
     resizeCanvas();
 
-    mediaRecorder = new MediaRecorder(stream);
+    mediaRecorder = new MediaRecorder(audioStream);
     audioChunks = [];
 
     mediaRecorder.ondataavailable = (event: BlobEvent) => {
@@ -99,6 +118,7 @@ async function startPushToTalk() {
 
     mediaRecorder.start();
     isRecording = true;
+
     recordingStatusEl.innerText = "Recording...";
     instructionsEl.innerText = "🔴 HOLDING SPACE – RECORDING...";
     instructionsEl.classList.add("holding");
@@ -123,15 +143,12 @@ function stopPushToTalk() {
 
   clearWaveform();
 
-  if (mediaRecorder.stream) {
-    mediaRecorder.stream
-      .getTracks()
-      .forEach((track: MediaStreamTrack) => track.stop());
-  }
   if (audioContext) {
-    audioContext.close();
-    audioContext = null;
-    analyser = null;
+    audioContext.suspend();
+  }
+
+  if (audioTrack) {
+    audioTrack.enabled = false;
   }
 
   instructionsEl.innerText = "Hold down the SPACEBAR to record";
@@ -180,9 +197,33 @@ function visualize() {
   animationId = requestAnimationFrame(visualize);
 }
 
-// Initialization
-resizeCanvas();
-clearWaveform();
+async function init() {
+  try {
+    audioStream = await navigator.mediaDevices.getUserMedia(
+      mediaStreamConstraints
+    );
+
+    audioTrack = audioStream.getAudioTracks()[0];
+    const settings = audioTrack.getSettings();
+    const { sampleRate, sampleSize, channelCount } = settings;
+    console.log("Actual sampleRate:", sampleRate);
+    console.log("Actual sampleSize:", sampleSize);
+    console.log("Actual channelCount:", channelCount);
+
+    source = audioContext.createMediaStreamSource(audioStream);
+    source.connect(analyser);
+
+    await audioContext.suspend(); // Start suspended to save resources initially
+    audioTrack.enabled = false;
+  } catch (error) {
+    console.error("Init error:", error);
+    recordingStatusEl.innerText = "Error: Could not access microphone.";
+  }
+
+  // Initialization
+  resizeCanvas();
+  clearWaveform();
+}
 
 globalThis.addEventListener("resize", resizeCanvas);
 
@@ -203,3 +244,5 @@ globalThis.addEventListener("keyup", (e: KeyboardEvent) => {
 globalThis.addEventListener("blur", () => {
   if (isRecording) stopPushToTalk();
 });
+
+init();
