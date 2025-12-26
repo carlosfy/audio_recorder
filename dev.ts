@@ -1,7 +1,7 @@
 // Initial build
 console.log("Building app.js...");
 const buildCommand = new Deno.Command("deno", {
-  args: ["bundle", "app.ts", "-o", "app.js"],
+  args: ["bundle", "--check", "app.ts", "-o", "app.js"],
 });
 
 const buildOutput = await buildCommand.output();
@@ -9,6 +9,7 @@ const buildOutput = await buildCommand.output();
 if (buildOutput.success) {
   console.log("Initial build successful.");
 } else {
+  console.error(new TextDecoder().decode(buildOutput.stderr));
   console.error("Initial build failed.");
   Deno.exit(1);
 }
@@ -53,12 +54,13 @@ for await (const event of watcher) {
   timeoutId = setTimeout(async () => {
     console.log("Change detected. Rebuilding...");
     const command = new Deno.Command("deno", {
-      args: ["bundle", "app.ts", "-o", "app.js"],
+      args: ["bundle", "--check", "app.ts", "-o", "app.js"],
     });
     const output = await command.output();
     if (output.success) {
       console.log("Rebuild successful.");
     } else {
+      console.error(new TextDecoder().decode(output.stderr));
       console.log("Rebuild failed.");
     }
   }, 300); // Debounce to avoid multiple triggers from a single save
